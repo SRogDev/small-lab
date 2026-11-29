@@ -79,6 +79,7 @@ small-lab/
 │   ├── research-principles.md
 │   ├── experiment-lifecycle.md
 │   ├── reproducibility.md
+│   ├── kaggle.md            # Kaggle GPU runbook: setup, quotas, smoke test
 │   ├── decisions/            # decision records
 │   └── plans/                # repository-creation plan (this repo's origin)
 ├── src/
@@ -96,7 +97,7 @@ small-lab/
 ├── tests/
 │   ├── unit/
 │   └── integration/
-├── scripts/                  # small single-purpose helpers
+├── scripts/                  # small single-purpose helpers (kaggle_smoke.py: GPU check)
 └── .github/
     └── workflows/
         └── ci.yml            # CPU tests + lint/format, no training
@@ -140,7 +141,8 @@ The default install uses the PyTorch **CPU** wheel
 (`https://download.pytorch.org/whl/cpu`, pinned via
 `[tool.uv.sources]` in `pyproject.toml`). Full experiments may require
 a GPU environment — for example a rented GPU host or Kaggle — and that
-is expected: the lab assumes no local CUDA GPU.
+is expected: the lab assumes no local CUDA GPU. Setup and the GPU smoke
+test are in `docs/kaggle.md`.
 
 To use a CUDA build instead, install PyTorch from the matching CUDA
 index for your environment, e.g.:
