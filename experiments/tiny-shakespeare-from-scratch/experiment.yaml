@@ -1,0 +1,50 @@
+experiment_id: "001-tiny-shakespeare-from-scratch"
+title: "Tiny transformer from scratch on Tiny Shakespeare"
+research_question: "Can a tiny transformer trained from random initialization learn the structure of a small text corpus — measurably, end to end — on a few minutes of free GPU?"
+hypotheses:
+  - statement: "Training loss and validation loss decrease steadily from the untrained baseline (~ln 65 = 4.17) and the bigger model ends below a validation loss of 2.0 after 2000 steps."
+    falsified_if: "Final validation loss stays at or above 2.0 for the bigger model, or the loss curve does not decrease."
+  - statement: "The bigger model (~2.7M parameters) reaches a lower validation loss than the smaller model (~0.8M) under the same step budget and data."
+    falsified_if: "The bigger model's final validation loss is equal to or higher than the smaller model's."
+status: "proposed" # proposed | running | completed | stopped
+
+model:
+  architecture: "tiny-transformer-char-level (nanoGPT-style decoder-only: token+position embeddings, pre-norm blocks with causal self-attention and GELU MLP, tied input/output embeddings)"
+  parameters: "small 816,000; big 2,702,016 (counted from the code, vocab 65)"
+  initialization: "normal std 0.02 for embeddings and linear weights, biases zero; LayerNorm weight one, bias zero (nanoGPT-style)"
+
+dataset:
+  name: "tiny-shakespeare"
+  source: "https://raw.githubusercontent.com/karpathy/char-rnn/master/data/tinyshakespeare/input.txt"
+  version: "karpathy/char-rnn master snapshot, downloaded 2026-11-29"
+  license: "public domain (William Shakespeare, d. 1616; file from Karpathy char-rnn)"
+  splits:
+    train: "first 90% of the text, contiguous"
+    validation: "next 5% of the text, contiguous"
+    test: "last 5% of the text, contiguous; evaluated once at the end, never tuned on"
+
+training:
+  seed: 0
+  epochs: "~7.5 (2000 steps x 32 sequences x 128 tokens over ~1.0M train tokens, per model)"
+  batch_size: 32
+  learning_rate: "1e-3 with 100-step linear warmup, cosine decay to 1e-4"
+  optimizer: "AdamW, betas (0.9, 0.95), weight decay 0.1, grad clip 1.0, fused on CUDA"
+  loss: "cross-entropy (shifted next-token prediction)"
+  device: "cuda (Kaggle GPU notebook, Tesla T4 16 GB)"
+
+evaluation:
+  metrics:
+    - "validation loss (mean cross-entropy over 100 random batches)"
+    - "test loss (mean cross-entropy over 200 random batches, once at the end)"
+    - "sample generations (300 chars, temperature 0.8, prompts 'ROMEO:' and 'To be, or not to be,')"
+  procedure: "Losses are evaluated every 250 steps during training and once at the end on the test split, with the code in train.py. The baseline is the untrained model: initial train/val loss printed before step 1 (expected near ln 65 = 4.17)."
+
+reproducibility:
+  git_commit: null # filled after the run: the commit the Kaggle kernel cloned
+  python_version: "3.12 (Kaggle GPU image)"
+  torch_version: null # filled after the run (Kaggle image version)
+  hardware: "Kaggle GPU notebook, Tesla T4 16 GB"
+  environment: "Kaggle GPU image; no uv.lock involved (kernel clones the repo and runs train.py with the image's torch)"
+  duration: null # filled after the run (wall-clock per model, printed by train.py)
+  artifacts: "experiments/tiny-shakespeare-from-scratch/results/results.json (written by train.py; log kept in results/)"
+  limitations: "Character-level model on 1 MB of text; 2000 steps is a practice budget, not a converged model. Results show the training cycle works and the model learns structure; they say nothing about larger models, other data, or generalization beyond this corpus."
