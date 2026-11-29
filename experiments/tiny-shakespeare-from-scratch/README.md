@@ -78,14 +78,10 @@ cell clones this repo at the recorded commit and runs
 
 ### v2 — modern baseline (current)
 
-Run on Kaggle GPU 2026-11-29 (kernel
-`rogeroria/tiny-shakespeare-from-scratch`, complete). Full record:
-`results/results.md` (numbers in `results.json`).
-
-- small (800,000 params, 2000 steps): init val loss → final val loss
-  **(pending)**, test loss (pending).
-- big (2,669,184 params, 2000 steps): init val loss → final val loss
-  **(pending)**, test loss (pending).
+Run pending — the Kaggle kernel push is blocked by an execution-risk
+check on the push content; awaiting Roger's go-ahead to push/run it.
+Numbers will be recorded here after the run. Full record:
+`results/results.md` (numbers in `results.json`, currently the v1 record).
 
 ### v1 — nanoGPT-style (superseded)
 
