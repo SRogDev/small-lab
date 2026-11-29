@@ -181,11 +181,14 @@ experiment. No experiment is approved by existing in this repository.
 
 ## Current status
 
-**Repository foundation only.** The structure, documentation, tooling,
-and smoke tests are in place. No research result is being claimed, no
-model has been trained, and no neural architecture has been implemented.
-The first real experiment begins only on a separate instruction from the
-owner.
+**First real experiment completed 2026-11-29.**
+`experiments/tiny-shakespeare-from-scratch/`: a nanoGPT-style tiny
+transformer trained from scratch on Tiny Shakespeare, on free Kaggle
+GPU in about 4 minutes. Small (0.82M params) val loss 4.25 → 2.31,
+big (2.70M) 4.26 → 2.18; bigger beats smaller, as expected. The 2.0
+threshold was not reached in 2000 steps — the next version trains
+longer. See the experiment README and
+`docs/decisions/001-tiny-shakespeare-practice.md`.
 
 ## License
 

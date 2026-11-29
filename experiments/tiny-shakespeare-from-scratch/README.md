@@ -55,8 +55,22 @@ cell clones this repo at the recorded commit and runs
 
 ## Results
 
-_Pending — filled in after the Kaggle run, with measured numbers only._
+Run on Kaggle GPU 2026-11-29, ~4 minutes wall-clock
+(kernel `rogeroria/tiny-shakespeare-from-scratch`, complete).
+Full record: `results/results.md` (numbers in `results.json`).
+
+- small (816,000 params, 2000 steps, 31 s): init val loss 4.2486 →
+  final val loss **2.3059**, test loss 2.4381.
+- big (2,702,016 params, 2000 steps, 93 s): init val loss 4.2620 →
+  final val loss **2.1786**, test loss 2.3490.
+- Both losses fell at every eval point and were still descending at
+  step 2000. Samples are word-like fragments, not coherent text.
 
 ## Decision
 
-_Pending — continue / revise / stop, recorded after the run._
+**Continue.** H1 falsified on its 2.0 threshold (big ended at 2.1786);
+H2 confirmed (bigger beats smaller: val 2.1786 vs 2.3059, test 2.3490
+vs 2.4381). The full cycle works end to end on free Kaggle GPU. Next
+version changes one variable — steps (2000 → 5000) — and tests whether
+the big model crosses 2.0. See
+`docs/decisions/001-tiny-shakespeare-practice.md`.

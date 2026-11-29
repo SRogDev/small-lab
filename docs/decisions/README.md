@@ -11,8 +11,10 @@ short; a decision nobody can read will not be followed.
 
 ## Decisions so far
 
-None yet beyond the repository foundation itself, which is documented in
-the repository README and in `docs/plans/repository-creation-plan.md`.
+- **001 (2026-11-29): first training practice — continue.**
+  `docs/decisions/001-tiny-shakespeare-practice.md`. The full training
+  cycle works on free Kaggle GPU; next version trains longer (5000
+  steps) to test whether the big model crosses val loss 2.0.
 
 Pending decisions (owner approval required):
 

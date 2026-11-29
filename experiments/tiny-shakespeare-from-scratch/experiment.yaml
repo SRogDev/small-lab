@@ -6,7 +6,7 @@ hypotheses:
     falsified_if: "Final validation loss stays at or above 2.0 for the bigger model, or the loss curve does not decrease."
   - statement: "The bigger model (~2.7M parameters) reaches a lower validation loss than the smaller model (~0.8M) under the same step budget and data."
     falsified_if: "The bigger model's final validation loss is equal to or higher than the smaller model's."
-status: "proposed" # proposed | running | completed | stopped
+status: "completed" # proposed | running | completed | stopped
 
 model:
   architecture: "tiny-transformer-char-level (nanoGPT-style decoder-only: token+position embeddings, pre-norm blocks with causal self-attention and GELU MLP, tied input/output embeddings)"
@@ -40,11 +40,11 @@ evaluation:
   procedure: "Losses are evaluated every 250 steps during training and once at the end on the test split, with the code in train.py. The baseline is the untrained model: initial train/val loss printed before step 1 (expected near ln 65 = 4.17)."
 
 reproducibility:
-  git_commit: null # filled after the run: the commit the Kaggle kernel cloned
+  git_commit: "2734a072e8642fb780b60ae14dadaa00b6252fab"
   python_version: "3.12 (Kaggle GPU image)"
-  torch_version: null # filled after the run (Kaggle image version)
+  torch_version: "2.11.0+cu130"
   hardware: "Kaggle GPU notebook, Tesla T4 16 GB"
   environment: "Kaggle GPU image; no uv.lock involved (kernel clones the repo and runs train.py with the image's torch)"
-  duration: null # filled after the run (wall-clock per model, printed by train.py)
-  artifacts: "experiments/tiny-shakespeare-from-scratch/results/results.json (written by train.py; log kept in results/)"
+  duration: "small 31 s + big 93 s training; kernel ~4 min wall-clock"
+  artifacts: "experiments/tiny-shakespeare-from-scratch/results/results.json (numbers) and results.md (loss tables, samples, verdicts)"
   limitations: "Character-level model on 1 MB of text; 2000 steps is a practice budget, not a converged model. Results show the training cycle works and the model learns structure; they say nothing about larger models, other data, or generalization beyond this corpus."
