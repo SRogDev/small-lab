@@ -9,10 +9,21 @@ Data: Tiny Shakespeare (~1 MB of Shakespeare's plays).
   License: public domain — William Shakespeare died in 1616; this file is
   the standard copy used by Karpathy's nanoGPT.
 
-Model: decoder-only transformer, character-level. Two sizes are trained
-under the same budget so their validation losses can be compared:
-  small: 4 layers, 4 heads, 128-dim, ~0.8M parameters
-  big:   6 layers, 6 heads, 192-dim, ~2.7M parameters
+Model: decoder-only transformer, character-level, modern Llama-style
+recipe — the lab's canonical baseline. Two sizes are trained under the
+same budget so their validation losses can be compared:
+  small: 4 layers, 4 heads, 128-dim, ~0.80M parameters
+  big:   6 layers, 6 heads, 192-dim, ~2.67M parameters
+
+Baseline architecture (the reference every future architecture in this
+repo is compared against):
+  - decoder-only, pre-norm blocks
+  - causal multi-head attention (MHA) with RoPE on q and k
+  - RMSNorm (no mean-centering, no bias) instead of LayerNorm
+  - SwiGLU MLP (gated, SiLU) with hidden dim from the Llama rule
+    round_up(2/3 * 4 * n_embd) to a multiple of 8
+  - no learned position embeddings (RoPE carries position)
+  - no biases anywhere; tied input/output embeddings
 
 Usage (from the repository root):
   python experiments/tiny-shakespeare-from-scratch/train.py --steps 2000
@@ -101,10 +112,69 @@ def get_batch(ids: torch.Tensor, block_size: int, batch_size: int, device: str):
     return x.to(device), y.to(device)
 
 
-class CausalSelfAttention(nn.Module):
-    """One multi-head causal self-attention layer (no cross-attention)."""
+def swiglu_hidden_dim(n_embd: int, multiple_of: int = 8) -> int:
+    """Llama rule: hidden = round_up(2/3 * 4 * n_embd) to a multiple of 8.
 
-    def __init__(self, n_embd: int, n_head: int, dropout: float):
+    A SwiGLU MLP has 3 matrices where a GELU MLP has 2, so this smaller
+    hidden dim keeps the parameter count almost identical to a GELU MLP
+    with hidden dim 4 * n_embd.
+    """
+    hidden = int(2 * 4 * n_embd / 3)
+    return multiple_of * ((hidden + multiple_of - 1) // multiple_of)
+
+
+class RMSNorm(nn.Module):
+    """Root Mean Square Layer Normalization (Llama-style).
+
+    No mean-centering, no bias — a single weight vector, initialized to
+    ones, scales the RMS-normalized input.
+    """
+
+    def __init__(self, dim: int, eps: float = 1e-6):
+        super().__init__()
+        self.weight = nn.Parameter(torch.ones(dim))
+        self.eps = eps
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return x * torch.rsqrt(x.pow(2).mean(dim=-1, keepdim=True) + self.eps) * self.weight
+
+
+def build_rope_cos_sin(seq_len: int, head_dim: int, base: float = 10_000.0):
+    """RoPE cos/sin tables of shape (seq_len, head_dim), GPT-NeoX convention.
+
+    Frequencies are paired as [f_0 .. f_{d/2-1}, f_0 .. f_{d/2-1}] so they
+    match rotate_half below.
+    """
+    inv_freq = 1.0 / (base ** (torch.arange(0, head_dim, 2, dtype=torch.float32) / head_dim))
+    positions = torch.arange(seq_len, dtype=torch.float32)
+    angles = positions[:, None] * inv_freq[None, :]
+    emb = torch.cat([angles, angles], dim=-1)
+    return emb.cos(), emb.sin()
+
+
+def _rotate_half(x: torch.Tensor) -> torch.Tensor:
+    half = x.shape[-1] // 2
+    x1, x2 = x[..., :half], x[..., half:]
+    return torch.cat([-x2, x1], dim=-1)
+
+
+def apply_rope(q: torch.Tensor, k: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor):
+    """Apply rotary position embeddings to q and k.
+
+    cos/sin have shape (seq, head_dim); q/k have shape
+    (batch, heads, seq, head_dim).
+    """
+    cos = cos[None, None, :, :]
+    sin = sin[None, None, :, :]
+    q = q * cos + _rotate_half(q) * sin
+    k = k * cos + _rotate_half(k) * sin
+    return q, k
+
+
+class CausalSelfAttention(nn.Module):
+    """Multi-head causal self-attention (MHA) with RoPE on q and k."""
+
+    def __init__(self, n_embd: int, n_head: int, block_size: int, dropout: float):
         super().__init__()
         self.n_head = n_head
         self.head_dim = n_embd // n_head
@@ -112,40 +182,59 @@ class CausalSelfAttention(nn.Module):
         self.proj = nn.Linear(n_embd, n_embd, bias=False)
         self.attn_dropout = nn.Dropout(dropout)
         self.resid_dropout = nn.Dropout(dropout)
+        cos, sin = build_rope_cos_sin(block_size, self.head_dim)
+        self.register_buffer("rope_cos", cos)
+        self.register_buffer("rope_sin", sin)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         batch, seq, _ = x.shape
         qkv = self.qkv(x).view(batch, seq, 3, self.n_head, self.head_dim)
         q, k, v = qkv.unbind(dim=2)
         q, k, v = (t.transpose(1, 2) for t in (q, k, v))
+        q, k = apply_rope(q, k, self.rope_cos[:seq], self.rope_sin[:seq])
         y = F.scaled_dot_product_attention(q, k, v, is_causal=True)
         y = y.transpose(1, 2).contiguous().view(batch, seq, -1)
         return self.resid_dropout(self.proj(y))
 
 
-class Block(nn.Module):
-    """One transformer block: attention sub-layer, then MLP sub-layer."""
+class SwiGLU(nn.Module):
+    """Gated MLP: SiLU(gate(x)) * up(x), then down. Llama-style, no biases."""
 
-    def __init__(self, n_embd: int, n_head: int, dropout: float):
+    def __init__(self, n_embd: int, hidden_dim: int, dropout: float):
         super().__init__()
-        self.ln1 = nn.LayerNorm(n_embd)
-        self.attn = CausalSelfAttention(n_embd, n_head, dropout)
-        self.ln2 = nn.LayerNorm(n_embd)
-        self.mlp = nn.Sequential(
-            nn.Linear(n_embd, 4 * n_embd),
-            nn.GELU(),
-            nn.Linear(4 * n_embd, n_embd),
-            nn.Dropout(dropout),
-        )
+        self.gate = nn.Linear(n_embd, hidden_dim, bias=False)
+        self.up = nn.Linear(n_embd, hidden_dim, bias=False)
+        self.down = nn.Linear(hidden_dim, n_embd, bias=False)
+        self.dropout = nn.Dropout(dropout)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        x = x + self.attn(self.ln1(x))
-        x = x + self.mlp(self.ln2(x))
+        return self.dropout(self.down(F.silu(self.gate(x)) * self.up(x)))
+
+
+class Block(nn.Module):
+    """One transformer block: pre-norm attention, then pre-norm SwiGLU MLP."""
+
+    def __init__(self, n_embd: int, n_head: int, block_size: int, dropout: float):
+        super().__init__()
+        self.norm1 = RMSNorm(n_embd)
+        self.attn = CausalSelfAttention(n_embd, n_head, block_size, dropout)
+        self.norm2 = RMSNorm(n_embd)
+        self.mlp = SwiGLU(n_embd, swiglu_hidden_dim(n_embd), dropout)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        x = x + self.attn(self.norm1(x))
+        x = x + self.mlp(self.norm2(x))
         return x
 
 
 class TinyTransformer(nn.Module):
-    """Decoder-only transformer with tied input/output embeddings."""
+    """Decoder-only transformer, modern Llama-style recipe, tied embeddings.
+
+    The lab's canonical baseline: token embeddings only (positions come
+    from RoPE), pre-norm blocks (RMSNorm -> causal MHA with RoPE ->
+    RMSNorm -> SwiGLU MLP), no biases anywhere, final RMSNorm before the
+    tied lm_head.
+    """
 
     def __init__(
         self,
@@ -159,10 +248,10 @@ class TinyTransformer(nn.Module):
         super().__init__()
         self.block_size = block_size
         self.token_embedding = nn.Embedding(vocab_size, n_embd)
-        self.position_embedding = nn.Embedding(block_size, n_embd)
-        self.drop = nn.Dropout(dropout)
-        self.blocks = nn.ModuleList([Block(n_embd, n_head, dropout) for _ in range(n_layer)])
-        self.ln_f = nn.LayerNorm(n_embd)
+        self.blocks = nn.ModuleList(
+            [Block(n_embd, n_head, block_size, dropout) for _ in range(n_layer)]
+        )
+        self.norm_f = RMSNorm(n_embd)
         self.lm_head = nn.Linear(n_embd, vocab_size, bias=False)
         # Weight tying: the output head reuses the input embedding matrix.
         self.lm_head.weight = self.token_embedding.weight
@@ -173,17 +262,14 @@ class TinyTransformer(nn.Module):
             nn.init.normal_(module.weight, mean=0.0, std=0.02)
             if isinstance(module, nn.Linear) and module.bias is not None:
                 nn.init.zeros_(module.bias)
-        elif isinstance(module, nn.LayerNorm):
+        elif isinstance(module, RMSNorm):
             nn.init.ones_(module.weight)
-            nn.init.zeros_(module.bias)
 
     def forward(self, x: torch.Tensor, targets: torch.Tensor | None = None):
-        seq = x.shape[1]
-        positions = torch.arange(seq, device=x.device)
-        h = self.drop(self.token_embedding(x) + self.position_embedding(positions))
+        h = self.token_embedding(x)
         for block in self.blocks:
             h = block(h)
-        logits = self.lm_head(self.ln_f(h))
+        logits = self.lm_head(self.norm_f(h))
         loss = None
         if targets is not None:
             loss = F.cross_entropy(

@@ -6,12 +6,26 @@ hypotheses:
     falsified_if: "Final validation loss stays at or above 2.0 for the bigger model, or the loss curve does not decrease."
   - statement: "The bigger model (~2.7M parameters) reaches a lower validation loss than the smaller model (~0.8M) under the same step budget and data."
     falsified_if: "The bigger model's final validation loss is equal to or higher than the smaller model's."
-status: "completed" # proposed | running | completed | stopped
+status: "running" # proposed | running | completed | stopped
+
+# This experiment is THE canonical baseline of the lab: the classic
+# transformer, as close as possible to current large models at a tiny
+# scale. Future architectures are created in this repo to be compared
+# against this baseline under the same protocol (same data, same splits,
+# same sizes, same steps, same seed).
+baseline: "canonical classic-transformer baseline (modern Llama-style recipe)"
 
 model:
-  architecture: "tiny-transformer-char-level (nanoGPT-style decoder-only: token+position embeddings, pre-norm blocks with causal self-attention and GELU MLP, tied input/output embeddings)"
-  parameters: "small 816,000; big 2,702,016 (counted from the code, vocab 65)"
-  initialization: "normal std 0.02 for embeddings and linear weights, biases zero; LayerNorm weight one, bias zero (nanoGPT-style)"
+  architecture: "tiny-transformer-char-level (modern Llama-style decoder-only: token embeddings only, pre-norm blocks with causal MHA + RoPE and SwiGLU MLP, RMSNorm, no biases, tied input/output embeddings)"
+  components:
+    - "decoder-only, pre-norm blocks"
+    - "causal multi-head attention (MHA) with RoPE on q and k (base 10000)"
+    - "RMSNorm, eps 1e-6 (no mean-centering, no bias)"
+    - "SwiGLU MLP, hidden dim = round_up(2/3 * 4 * n_embd) to a multiple of 8 (344 / 512)"
+    - "no learned position embeddings (RoPE carries position)"
+    - "no biases anywhere; tied input/output embeddings"
+  parameters: "small 800,000; big 2,669,184 (counted from the code, vocab 65)"
+  initialization: "normal std 0.02 for embeddings and linear weights; RMSNorm weight one (no bias anywhere)"
 
 dataset:
   name: "tiny-shakespeare"

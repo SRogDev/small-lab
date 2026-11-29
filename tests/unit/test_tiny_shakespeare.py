@@ -59,9 +59,77 @@ def test_parameter_counts(tt):
     big = tt.TinyTransformer(vocab_size=65, **tt.CONFIGS["big"])
     small_n = tt.count_parameters(small)
     big_n = tt.count_parameters(big)
-    assert 500_000 < small_n < 1_500_000
-    assert 2_000_000 < big_n < 3_500_000
+    # Same two sizes as the nanoGPT version (within ~2%): SwiGLU's hidden
+    # dim follows the Llama 2/3 rule, so the counts land almost identical.
+    assert small_n == 800_000
+    assert big_n == 2_669_184
     assert big_n > small_n
+
+
+def test_swiglu_hidden_dim_follows_llama_rule(tt):
+    """Llama rule: hidden = round_up(2/3 * 4 * n_embd) to a multiple of 8."""
+    assert tt.swiglu_hidden_dim(128) == 344
+    assert tt.swiglu_hidden_dim(192) == 512
+
+
+def test_rope_identity_at_position_zero(tt):
+    torch.manual_seed(0)
+    head_dim = 16
+    seq = 8
+    q = torch.randn(2, 4, seq, head_dim)
+    k = torch.randn(2, 4, seq, head_dim)
+    cos, sin = tt.build_rope_cos_sin(seq, head_dim)
+    q2, k2 = tt.apply_rope(q, k, cos, sin)
+    # At position 0 the rotation angle is 0, so q and k are unchanged.
+    assert torch.allclose(q2[:, :, 0, :], q[:, :, 0, :])
+    assert torch.allclose(k2[:, :, 0, :], k[:, :, 0, :])
+
+
+def test_rope_preserves_vector_norms(tt):
+    torch.manual_seed(0)
+    head_dim = 16
+    seq = 8
+    q = torch.randn(2, 4, seq, head_dim)
+    k = torch.randn(2, 4, seq, head_dim)
+    cos, sin = tt.build_rope_cos_sin(seq, head_dim)
+    q2, k2 = tt.apply_rope(q, k, cos, sin)
+    # A rotation is orthogonal: it must not change vector norms.
+    assert torch.allclose(q.norm(dim=-1), q2.norm(dim=-1), atol=1e-5)
+    assert torch.allclose(k.norm(dim=-1), k2.norm(dim=-1), atol=1e-5)
+
+
+def test_rmsnorm_output_rms_is_one(tt):
+    torch.manual_seed(0)
+    norm = tt.RMSNorm(32)
+    x = torch.randn(4, 10, 32) * 5
+    y = norm(x)
+    rms = y.pow(2).mean(dim=-1).sqrt()
+    assert torch.allclose(rms, torch.ones_like(rms), atol=1e-5)
+
+
+def test_model_has_no_layernorm_position_embedding_or_bias(tt):
+    tok = tt.CharTokenizer(TINY_TEXT)
+    model = tt.TinyTransformer(vocab_size=tok.vocab_size, **tt.CONFIGS["small"])
+    assert not hasattr(model, "position_embedding")
+    assert not any(isinstance(m, torch.nn.LayerNorm) for m in model.modules())
+    assert all(m.bias is None for m in model.modules() if isinstance(m, torch.nn.Linear))
+    assert any(isinstance(m, tt.RMSNorm) for m in model.modules())
+    assert any(isinstance(m, tt.SwiGLU) for m in model.modules())
+
+
+def test_causality_with_rope(tt):
+    torch.manual_seed(0)
+    tok = tt.CharTokenizer(TINY_TEXT)
+    model = tt.TinyTransformer(vocab_size=tok.vocab_size, **tt.CONFIGS["small"])
+    model.eval()
+    x = torch.randint(0, tok.vocab_size, (1, 16))
+    x2 = x.clone()
+    x2[0, -1] = (x2[0, -1] + 1) % tok.vocab_size
+    with torch.no_grad():
+        logits, _ = model(x)
+        logits2, _ = model(x2)
+    # Changing the last token must not change earlier positions' logits.
+    assert torch.allclose(logits[:, :-1, :], logits2[:, :-1, :], atol=1e-6)
 
 
 def test_loss_decreases_on_tiny_batch(tt):

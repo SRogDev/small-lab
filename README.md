@@ -36,6 +36,29 @@ Does not belong here:
 - Large datasets or model checkpoints (never committed; see
   `docs/reproducibility.md`).
 
+## The canonical baseline
+
+This repo exists to experiment with different architectures and compare
+them — so it needs one fixed reference point. That reference is
+experiment 001, `experiments/tiny-shakespeare-from-scratch/`: **the
+classic transformer**, as close as possible to current large models at
+a tiny scale, trained from scratch on Tiny Shakespeare (char-level,
+vocab 65; splits 90/5/5; 2000 steps, batch 32, block 128, AdamW lr 1e-3,
+seed 0; two sizes, ~0.80M and ~2.67M parameters).
+
+Exact components: decoder-only, pre-norm blocks; causal multi-head
+attention (MHA) with RoPE on q and k; RMSNorm (eps 1e-6); SwiGLU MLP
+with hidden dim from the Llama rule round_up(2/3 · 4 · n_embd) to a
+multiple of 8; no learned position embeddings; no biases anywhere; tied
+input/output embeddings.
+
+Every future architecture is compared against this baseline **under the
+same protocol** — same data, same splits, same sizes, same steps, same
+seed — so a difference in loss is a difference in architecture, not in
+budget. Do not change the baseline's protocol to make a new architecture
+look better; if the baseline itself must change, record it as a new
+version (v1, v2, …) with both sets of numbers kept.
+
 ## Relationship to Evermind
 
 Small Lab and Evermind are separate repositories with separate missions.
